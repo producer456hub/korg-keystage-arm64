@@ -1,0 +1,163 @@
+; =============================================================================
+; KorgKeystageARM64.inf
+;
+; ARM64-compatible driver for KORG Keystage 49 (VID_0944 PID_0219)
+;
+; Problem:
+;   The official KORG driver (KORGUM64.SYS) is x64-only and its INF has no
+;   NTarm64 section, so on Windows ARM64 the device falls back to the generic
+;   USB Audio class driver.  The generic class driver loads usbaudio.sys but
+;   never registers wdmaud.drv as the WDM MIDI port driver, so the Keystage
+;   does not appear as a MIDI device in DAWs and audio applications.
+;
+; Fix:
+;   This INF explicitly handles both USB interfaces of the Keystage using
+;   Windows inbox drivers only (no new binaries required):
+;
+;     MI_00  USB Audio Control/Streaming  ->  usbaudio.sys  (wdma_usb.inf)
+;     MI_02  USB MIDI Streaming           ->  usbaudio.sys  +  wdmaud.drv
+;
+; ---- INSTALLATION (must be done as Administrator) ----------------------------
+;
+;   Step 1 - Enable test signing (required for unsigned driver packages):
+;     bcdedit /set testsigning on
+;     [Restart Windows]
+;
+;   Step 2 - Stage and install this driver package:
+;     pnputil /add-driver "%USERPROFILE%\Downloads\KorgKeystageARM64.inf" /install
+;
+;   Step 3 - Unplug the Keystage, wait 5 seconds, plug it back in.
+;
+;   Step 4 - Verify in Device Manager:
+;     Sound, video and game controllers
+;       KORG Keystage Audio    (MI_00)
+;       KORG Keystage MIDI     (MI_02)
+;
+; ---- UNINSTALL / REVERTING ---------------------------------------------------
+;
+;   pnputil /delete-driver KorgKeystageARM64.inf /uninstall /force
+;   bcdedit /set testsigning off
+;   [Restart Windows]
+;
+; =============================================================================
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = MEDIA
+ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %Korg%
+DriverVer   = 04/02/2026,1.0.0.1
+PnpLockdown = 1
+
+[SourceDisksNames]
+; No files to copy - this INF uses only Windows inbox drivers
+
+[SourceDisksFiles]
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+; =============================================================================
+; Hardware ID matching
+; =============================================================================
+
+[Manufacturer]
+%Korg% = Korg.Mfg, NTamd64, NTarm64
+
+[Korg.Mfg.NTamd64]
+%Keystage.MIDI%  = Keystage_MIDI,  USB\VID_0944&PID_0219&MI_02
+%Keystage.Audio% = Keystage_Audio, USB\VID_0944&PID_0219&MI_00
+
+[Korg.Mfg.NTarm64]
+%Keystage.MIDI%  = Keystage_MIDI,  USB\VID_0944&PID_0219&MI_02
+%Keystage.Audio% = Keystage_Audio, USB\VID_0944&PID_0219&MI_00
+
+; =============================================================================
+; MI_02 - USB MIDI Streaming Interface
+;
+; Uses Windows USB Audio MIDI path: usbaudio.sys (kernel) + wdmaud.drv (user).
+; The AddReg entries register wdmaud.drv as the WDM MIDI port driver so the
+; Keystage appears as "KORG Keystage MIDI" in DAWs and audio applications.
+; =============================================================================
+
+[Keystage_MIDI.NT]
+Include          = ks.inf, wdmaudio.inf, wdma_usb.inf
+Needs            = KS.Registration, WDMAUDIO.Registration, mssysfx.CopyFilesAndRegisterCapX, USBAudio
+AddReg           = Keystage_MIDI.AddReg
+PreferDeviceInfo = 1
+
+[Keystage_MIDI.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,   "GLOBAL", Keystage_MIDI.Interface,
+AddInterface = %KSCATEGORY_RENDER%,  "GLOBAL", Keystage_MIDI.Interface,
+AddInterface = %KSCATEGORY_CAPTURE%, "GLOBAL", Keystage_MIDI.Interface,
+
+[Keystage_MIDI.Interface]
+AddReg = Keystage_MIDI.Interface.AddReg
+
+[Keystage_MIDI.Interface.AddReg]
+HKR,,FriendlyName,,                        %Keystage.MIDI%
+HKR,Drivers,SubClasses,,                   "midi"
+HKR,Drivers\midi\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv, Description,, %Keystage.MIDI%
+
+[Keystage_MIDI.AddReg]
+HKR,,FriendlyName,,                        %Keystage.MIDI%
+HKR,Drivers,SubClasses,,                   "midi"
+HKR,Drivers\midi\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv, Description,, %Keystage.MIDI%
+
+[Keystage_MIDI.NT.Services]
+Include = wdma_usb.inf
+Needs   = USBAudio.NT.Services
+
+; =============================================================================
+; MI_00 - USB Audio Control / Streaming Interface
+;
+; Uses Windows USB Audio class driver (usbaudio.sys).
+; Registers wave + midi subclasses so audio endpoints appear in Sound settings.
+; =============================================================================
+
+[Keystage_Audio.NT]
+Include          = ks.inf, wdmaudio.inf, wdma_usb.inf
+Needs            = KS.Registration, WDMAUDIO.Registration, mssysfx.CopyFilesAndRegisterCapX, USBAudio
+AddReg           = Keystage_Audio.AddReg
+PreferDeviceInfo = 1
+
+[Keystage_Audio.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,   "GLOBAL", Keystage_Audio.Interface,
+AddInterface = %KSCATEGORY_RENDER%,  "GLOBAL", Keystage_Audio.Interface,
+AddInterface = %KSCATEGORY_CAPTURE%, "GLOBAL", Keystage_Audio.Interface,
+
+[Keystage_Audio.Interface]
+AddReg = Keystage_Audio.Interface.AddReg
+
+[Keystage_Audio.Interface.AddReg]
+HKR,,FriendlyName,,                        %Keystage.Audio%
+HKR,Drivers,SubClasses,,                   "wave,midi,mixer,aux"
+HKR,Drivers\wave\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv, Description,, %Keystage.Audio%
+HKR,Drivers\midi\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv, Description,, %Keystage.Audio%
+
+[Keystage_Audio.AddReg]
+HKR,,FriendlyName,,                        %Keystage.Audio%
+HKR,Drivers,SubClasses,,                   "wave,midi,mixer,aux"
+HKR,Drivers\wave\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv, Description,, %Keystage.Audio%
+HKR,Drivers\midi\wdmaud.drv, Driver,,      wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv, Description,, %Keystage.Audio%
+
+[Keystage_Audio.NT.Services]
+Include = wdma_usb.inf
+Needs   = USBAudio.NT.Services
+
+; =============================================================================
+[Strings]
+Korg           = "KORG Inc."
+Keystage.MIDI  = "KORG Keystage MIDI"
+Keystage.Audio = "KORG Keystage Audio"
+
+; KS category GUIDs (from ks.inf)
+KSCATEGORY_AUDIO   = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER  = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773F-8F56-11D0-A3B9-00A0C9223196}"
